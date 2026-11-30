@@ -135,28 +135,57 @@ function receiptQuery(receipt){
    document.head.appendChild(tag);
  });
 }
+
+function submitHiddenForm(fields){
+ // 傳統 HTML form POST 可直接送到 Apps Script doPost，避開跨網域 fetch 不透明回應。
+ // 這一步只代表啟動傳送，不代表已經存檔；成功必須另外查收據。
+ const frameName='kgi_post_'+fields.receipt;
+ const frame=document.createElement('iframe');
+ frame.name=frameName;
+ frame.setAttribute('aria-hidden','true');
+ frame.style.cssText='position:absolute;left:-10000px;top:-10000px;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+ const form=document.createElement('form');
+ form.method='POST';
+ form.action=API_URL;
+ form.target=frameName;
+ form.acceptCharset='UTF-8';
+ form.enctype='application/x-www-form-urlencoded';
+ form.style.display='none';
+ for(const [name,value] of Object.entries(fields)){
+   const input=document.createElement('input');
+   input.type='hidden';input.name=name;input.value=String(value);
+   form.appendChild(input);
+ }
+ document.body.appendChild(frame);
+ document.body.appendChild(form);
+ try{form.submit()}catch(e){form.remove();frame.remove();throw Error('手機無法啟動照片送出，請重新開啟頁面再試')}
+ // 表單與目標框架至少保留至瀏覽器提交請求；不讀取跨網域的 iframe。
+ setTimeout(()=>{form.remove();frame.remove()},80000);
+}
 async function server(name,...args){
  if(name!=='uploadCard')throw Error('此頁僅提供照片上傳');
- if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(API_URL)){
+ if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(API_URL))
     throw Error('雲端上傳服務尚未設定，請通知主辦單位');
- }
  const payload=args[0],receipt=uniqueReceipt();
- const body=new URLSearchParams({api:'upload',receipt,payload:JSON.stringify(payload)});
- // no-cors 用於避開 Apps Script 不支援自訂跨網域回應標頭的限制。
- // 即使 fetch 返回，也必須等待收據回查為 ok，才算真正上傳成功。
- try{
-   await fetch(API_URL,{method:'POST',mode:'no-cors',credentials:'omit',body,redirect:'follow'});
- }catch(err){throw Error('網路傳送未完成，請先確認網路連線；不要反覆點擊上傳')}
- let connectionErrors=0;
- for(let i=0;i<20;i++){
-   await delay(i===0?1100:1200);
+ submitHiddenForm({api:'upload',receipt,payload:JSON.stringify(payload)});
+ const started=Date.now();
+ let failures=0,lastError='';
+ // 設定明確等待上限，不會讓學員無止境看到「正在傳送」。
+ // 未取得 ok 收據時，不會直接判定失敗，避免因重試造成照片重複。
+ while(Date.now()-started<45000){
+   await delay(1500);
    let result;
-   try{result=await receiptQuery(receipt);connectionErrors=0}
-   catch(e){if(++connectionErrors>=3)throw Error('無法取得 Google Drive 的上傳確認，請先查看管理後台，避免重複送出');continue}
+   try{result=await receiptQuery(receipt);failures=0}
+   catch(err){
+     failures++;
+     lastError=String(err?.message||err);
+     if(failures>=2)break;
+     continue;
+   }
    if(result&&result.status==='ok')return {ok:true,id:result.id};
-   if(result&&result.status==='error')throw Error(result.message||'照片上傳失敗');
+   if(result&&result.status==='error')throw Error(result.message||'Google Drive 未完成儲存');
  }
- throw Error('照片傳送後約25秒仍未收到 Google Drive 確認。可能是 Google Apps Script 沒有執行 POST 或收據查詢失敗。請先檢查管理後台及 Apps Script 執行紀錄，避免重複上傳。');
+ throw Error('45 秒內未能確認 Google Drive 是否存檔'+(lastError?'（'+lastError+'）':'')+'。請先由主辦單位查看管理後台是否已有這張照片，不要立即再次上傳。');
 }
 function errText(e){return String(e && e.message || e || '發生錯誤')}
 
@@ -403,13 +432,13 @@ function initUpload(){
    if(!selected||busy||processing||!remaining().length)return;
    busy=true;validate();
    const todo=remaining();let count=0,uploadedCount=0;
-   submit.textContent='正在傳送，請勿重複點擊';
+   submit.textContent='處理中，請勿重複點擊';
    try{
      for(const p of todo){
        count++;
        status.textContent=`第 ${count}／${todo.length} 張：準備照片中…`;
        if(!p.photo)await prepareOne(p);
-       status.textContent=`第 ${count}／${todo.length} 張：照片已送出，正在確認 Google Drive 儲存結果…`;
+       status.textContent=`第 ${count}／${todo.length} 張：正在傳送照片並確認 Google Drive 是否已存檔…`;
        // 上傳成功一定要收到後端收據，不能只因網路請求結束就宣稱成功。
        await server('uploadCard',{region:selected.region,office:selected.office,name:selected.name,image:p.photo});
        uploadedCount++;
