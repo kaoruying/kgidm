@@ -279,14 +279,20 @@ function exportCard(source,rect){
  const sw=Math.min(source.width-sx,Math.max(1,Math.round(rect.w*source.width)));
  const sh=Math.min(source.height-sy,Math.max(1,Math.round(rect.h*source.height)));
  if(sw<120||sh<120)throw Error('裁切範圍太小，請重新調整');
- const scale=Math.min(1,1550/Math.max(sw,sh));
- const w=Math.round(sw*scale),h=Math.round(sh*scale),canvas=document.createElement('canvas');
- canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d',{willReadFrequently:true});
+ // 投影版只需1200px以內的清晰裁切照；原始照片另外以完整檔案保存，不受影響。
+ const scale=Math.min(1,1200/Math.max(sw,sh));
+ const w=Math.max(1,Math.round(sw*scale)),h=Math.max(1,Math.round(sh*scale));
+ const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+ const ctx=canvas.getContext('2d',{willReadFrequently:false});
  ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);
- ctx.filter='brightness(1.07) contrast(1.06) saturate(1.015)';ctx.drawImage(source,sx,sy,sw,sh,0,0,w,h);ctx.filter='none';
- let result=canvas.toDataURL('image/jpeg',.84);
- for(const q of [.76,.66,.58,.48]){if(result.length<1250000)break;result=canvas.toDataURL('image/jpeg',q)}
- if(result.length>=1250000)throw Error('照片太大，請稍微縮小裁切範圍再試');
+ ctx.filter='brightness(1.07) contrast(1.06) saturate(1.015)';
+ ctx.drawImage(source,sx,sy,sw,sh,0,0,w,h);ctx.filter='none';
+ let result=canvas.toDataURL('image/jpeg',.76);
+ for(const q of [.67,.58,.50,.43]){
+   if(result.length<=620000)break;
+   result=canvas.toDataURL('image/jpeg',q);
+ }
+ if(result.length>930000)throw Error('展示照片太大，請調整裁切範圍再試');
  return result;
 }
 
@@ -482,7 +488,7 @@ function initUpload(){
        if(!p.photo)await prepareOne(p);
        // 原始照片直接讀取使用者選擇的 File；裁切照僅提供照片牆使用。
        const original=await originalFileFields(p.file);
-       status.textContent=`第 ${count}／${todo.length} 張：正在保存完整原始照片與展示照片…`;
+       status.textContent=`第 ${count}／${todo.length} 張：原始照片上傳中（原圖留存），正在確認雲端保存…`;
        await server('uploadCard',{region:selected.region,office:selected.office,name:selected.name,
          image:p.photo,storageVersion:'original-v2',...original});
        uploadedCount++;
