@@ -275,9 +275,13 @@ function initDisplay(){
           p.tx=x+w*.5+dx+rowNudge;
           p.ty=top+ri*(g.height+g.gap)+g.height*.5+dy;
           p.targetW=w;p.targetH=g.height;
-          p.baseTilt=(cardVariation(rec.id,133)*2-1)*(items.length>24?2.3:3.2)*Math.PI/180;
-          p.driftX=(1.35+cardVariation(rec.id,227)*1.2)*looseness;
-          p.driftY=(1.5+cardVariation(rec.id,311)*1.4)*looseness;
+          p.baseTilt=(cardVariation(rec.id,133)*2-1)*(items.length>24?2.8:3.8)*Math.PI/180;
+          // 明顯但柔和的獨立漂浮。34張時避免過度遮住相鄰卡片。
+          const motionScale=items.length>28?.65:items.length>16?.82:1;
+          p.driftX=(5.3+cardVariation(rec.id,227)*3.8)*motionScale;
+          p.driftY=(6.3+cardVariation(rec.id,311)*4.4)*motionScale;
+          p.floatSpeed=.67+cardVariation(rec.id,499)*.58;
+          p.motionPhase=cardVariation(rec.id,619)*Math.PI*2;
         }
         x+=w+g.gap;
       });
@@ -366,10 +370,13 @@ function initDisplay(){
     const iw=c.image.naturalWidth||c.image.width,ih=c.image.naturalHeight||c.image.height;
     if(!iw||!ih)return null;
     const t=now*.001;
-    const dx=Math.sin(t*.58*c.pace+c.phase)*c.driftX
-      +Math.cos(t*.27*c.pace+c.phase*1.31)*c.driftX*.24;
-    const dy=Math.cos(t*.44*c.pace+c.phase*1.7)*c.driftY
-      +Math.sin(t*.23*c.pace+c.phase*.83)*c.driftY*.28;
+    // 每張卡沿不同的細微橢圓路徑緩慢漂浮，肉眼可辨識而非整排同步。
+    const phase=c.motionPhase??c.phase;
+    const speed=c.floatSpeed??c.pace;
+    const dx=Math.sin(t*.91*speed+phase)*c.driftX
+      +Math.cos(t*.37*speed+phase*1.21)*c.driftX*.20;
+    const dy=Math.cos(t*.74*speed+phase*1.63)*c.driftY
+      +Math.sin(t*.41*speed+phase*.72)*c.driftY*.24;
     const scale=Math.min(c.w/iw,c.h/ih);
     return {x:c.x+dx,y:c.y+dy,w:iw*scale,h:ih*scale};
   }
@@ -387,8 +394,10 @@ function initDisplay(){
   function drawCard(c,now){
     const box=cardRect(c,now);
     if(!box||box.w<1||box.h<1)return;
-    const angle=(c.baseTilt||0)+Math.sin(now*.00046*c.pace+c.phase)*.008
-      +Math.cos(now*.00029*c.pace+c.phase*1.7)*.0045;
+    const phase=c.motionPhase??c.phase,speed=c.floatSpeed??c.pace;
+    const angle=(c.baseTilt||0)
+      +Math.sin(now*.00112*speed+phase)*.019
+      +Math.cos(now*.00051*speed+phase*1.9)*.006;
     const x=-box.w*.5,y=-box.h*.5;
     const radius=Math.min(12,box.w*.09,box.h*.075);
     ctx.save();ctx.translate(box.x,box.y);ctx.rotate(angle);ctx.globalAlpha=c.opacity;
