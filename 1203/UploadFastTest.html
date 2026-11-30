@@ -63,6 +63,7 @@ body[data-page="upload"] .photoChip.active{background:#153969;color:#fff;border-
 body[data-page="upload"] .photoChip.uploaded{opacity:.55}
 body[data-page="upload"] .photoPicker.hidden,.batchInfo.hidden{display:none}
 @media(max-width:480px){body[data-page="upload"] .uploadPanel{padding:22px 17px 24px}body[data-page="upload"] .submitDock{bottom:calc(7px + env(safe-area-inset-bottom, 0px))}}
+.safeNote{color:#3a567a;background:#eef3f8;border:1px solid #d7e3ee;border-radius:12px;padding:9px 11px;font-size:12px;line-height:1.6;margin:8px 0} 
 </style>
 <script src="./config.js?v=20261130-original2"></script>
 <style>.requiredStar{color:#dc2626;font-weight:900;font-size:1.15em;vertical-align:baseline;margin-left:2px}</style></head>
@@ -84,13 +85,14 @@ body[data-page="upload"] .photoPicker.hidden,.batchInfo.hidden{display:none}
       <div id="photoBatchInfo" class="batchInfo hidden" role="status"></div>
       <div id="photoPicker" class="photoPicker hidden" aria-label="選擇要調整的照片"></div>
       <div id="previewBox" class="previewBox">
-      <img id="previewImage" alt="已裁切的直式決策卡">
+      <img id="previewImage" alt="完整行動決策卡照片預覽">
+      <p class="safeNote" id="safeNote">已保留完整拍攝範圍。請確認四周文字都在照片內；需要時再點「調整照片」。</p>
       <div class="cropOptions">
         <button class="miniBtn" id="adjustCropBtn" type="button">調整照片</button>
         <button class="miniBtn" id="rotatePhotoBtn" type="button">旋轉90°</button>
       </div>
       <div id="cropEditor" class="cropEditor hidden">
-        <p class="cropHelp">需要調整時，拖曳藍色框線四角。完成後直接按下方「確認上傳」。</p>
+        <p class="cropHelp">預設保留全部拍攝內容。若要去除多餘背景，請拖曳藍框四角，並確認字跡完整保留；不需按完成裁切。</p>
         <canvas id="cropCanvas" class="cropCanvas" aria-label="調整卡片裁切範圍"></canvas>
         
       </div>
@@ -279,20 +281,20 @@ function exportCard(source,rect){
  const sw=Math.min(source.width-sx,Math.max(1,Math.round(rect.w*source.width)));
  const sh=Math.min(source.height-sy,Math.max(1,Math.round(rect.h*source.height)));
  if(sw<120||sh<120)throw Error('裁切範圍太小，請重新調整');
- // 快速上傳：畫面最長邊1100px，保留書寫辨識度，縮小網路傳輸負擔。
- const scale=Math.min(1,1100/Math.max(sw,sh));
+ // 快速上傳：畫面最長邊1500px，保留書寫辨識度，縮小網路傳輸負擔。
+ const scale=Math.min(1,1500/Math.max(sw,sh));
  const w=Math.max(1,Math.round(sw*scale)),h=Math.max(1,Math.round(sh*scale));
  const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
  const ctx=canvas.getContext('2d');
  ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);
  ctx.filter='brightness(1.07) contrast(1.06) saturate(1.01)';
  ctx.drawImage(source,sx,sy,sw,sh,0,0,w,h);ctx.filter='none';
- let result=canvas.toDataURL('image/jpeg',.75);
- for(const q of [.66,.58,.49,.42]){
-   if(result.length<460000)break;
+ let result=canvas.toDataURL('image/jpeg',.82);
+ for(const q of [.74,.67,.59,.52]){
+   if(result.length<630000)break;
    result=canvas.toDataURL('image/jpeg',q);
  }
- if(result.length>850000)throw Error('這張照片太大，請重新拍攝或縮小照片範圍');
+ if(result.length>1100000)throw Error('這張照片資料較大，請重新拍攝後再試');
  return result;
 }
 function checkFastBackend(){
@@ -355,8 +357,8 @@ function initUpload(){
  async function prepareOne(p){
    if(p.source&&p.rect&&p.photo)return;
    p.source=await prepareSource(p.file,p.turns||0);
-   p.rect=detectCard(p.source);
-   // 即使自動辨識信心低，也先顯示可上傳的裁切預覽；可選擇手動修正。
+   p.rect={x:0,y:0,w:1,h:1};
+   // 防止自動裁切誤刪手寫文字：預設完整保留拍攝範圍，手動拖曳時才裁切。
    p.photo=exportCard(p.source,p.rect);
  }
  async function selectPhoto(i){
@@ -443,7 +445,7 @@ function initUpload(){
  for(const id of ['cameraInput','albumInput'])el(id).onchange=e=>{handleFiles(e.target.files||[]);e.target.value=''};
  el('rotatePhotoBtn').onclick=async()=>{
    const p=current();if(!p||busy||processing)return;processing=true;validate();status.textContent='正在旋轉照片…';
-   try{p.turns=(p.turns+1)%4;p.source=await prepareSource(p.file,p.turns);p.rect=detectCard(p.source);p.photo=exportCard(p.source,p.rect);showResult(p);status.textContent='';}
+   try{p.turns=(p.turns+1)%4;p.source=await prepareSource(p.file,p.turns);p.rect={x:0,y:0,w:1,h:1};p.photo=exportCard(p.source,p.rect);showResult(p);status.textContent='';}
    catch(e){status.textContent=errText(e)}finally{processing=false;validate()}
  };
  submit.onclick=async()=>{
