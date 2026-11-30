@@ -39,7 +39,7 @@ select{width:100%;height:51px;background:#fff;border:1px solid #d8dce4;border-ra
 <style>
 #actionCardZoom{position:fixed;inset:0;z-index:10000;display:none;align-items:center;justify-content:center;background:rgba(2,12,30,.93);padding:44px 16px}
 #actionCardZoom.active{display:flex}
-#actionCardZoom img{display:block;max-width:min(94vw,1100px);max-height:86vh;object-fit:contain;border-radius:5px;box-shadow:0 20px 68px #0009}
+#actionCardZoom img{display:block;max-width:min(94vw,1100px);max-height:86vh;object-fit:contain;border-radius:14px;box-shadow:0 20px 68px #0009}
 #actionCardZoom button{position:absolute;top:16px;right:20px;padding:11px 18px;border-radius:28px;color:#fff;background:#153963;border:1px solid #f6deac;font-size:15px;font-weight:700;cursor:pointer}
 .stageTools{opacity:1!important}
 </style></head>
@@ -332,14 +332,32 @@ function initDisplay(){
     const scale=Math.min(c.w/iw,c.h/ih);
     return {x:c.x+dx,y:c.y+dy,w:iw*scale,h:ih*scale};
   }
+  // Canvas 2D 版圓角遮罩：照片本身不變動，僅將投影展示時的四角裁成圓弧。
+  function roundedCardPath(ctx,x,y,w,h,r){
+    r=Math.max(0,Math.min(r,w/2,h/2));
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+    ctx.lineTo(x+w,y+h-r);ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+    ctx.lineTo(x+r,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+    ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);
+    ctx.closePath();
+  }
   function drawCard(c,now){
     const box=cardRect(c,now);
     if(!box||box.w<1||box.h<1)return;
     const angle=Math.sin(now*.00031*c.pace+c.phase)*.022 + Math.sin(c.phase*2.7)*.022;
+    const x=-box.w*.5,y=-box.h*.5;
+    const radius=Math.min(12,box.w*.09,box.h*.075);
     ctx.save();ctx.translate(box.x,box.y);ctx.rotate(angle);ctx.globalAlpha=c.opacity;
-    ctx.shadowColor='rgba(4,14,36,.35)';ctx.shadowBlur=12;ctx.shadowOffsetY=5;
-    ctx.drawImage(c.image,-box.w*.5,-box.h*.5,box.w,box.h);
-    ctx.restore();
+    // 先畫圓角陰影，再以同一個圓角遮罩裁切照片，避免出現直角影像邊緣。
+    roundedCardPath(ctx,x,y,box.w,box.h,radius);
+    ctx.fillStyle='#f8f3e9';ctx.shadowColor='rgba(4,14,36,.35)';
+    ctx.shadowBlur=12;ctx.shadowOffsetY=5;ctx.fill();
+    ctx.shadowColor='transparent';ctx.shadowBlur=0;ctx.shadowOffsetY=0;
+    ctx.save();roundedCardPath(ctx,x,y,box.w,box.h,radius);ctx.clip();
+    ctx.drawImage(c.image,x,y,box.w,box.h);
+    ctx.restore();ctx.restore();
     hitZones.push({card:c,x:box.x,y:box.y,w:box.w,h:box.h});
   }
   function findCard(x,y){
