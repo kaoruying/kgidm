@@ -247,33 +247,52 @@ function initDisplay(){
       p.driftX=Math.min(3,gapX*.14);p.driftY=Math.min(3,gapY*.13);
     });
   }
+  const retryUntil=new Map(),failedImages=new Map();
+  function updateEmptyState(){
+    const blank=el('stageBlank');if(!blank)return;
+    if(cardStates.size>0){blank.style.opacity='0';return}
+    blank.style.opacity='1';
+    if(records.length){
+      const errors=failedImages.size;
+      blank.textContent=errors
+       ?'已收到 '+records.length+' 張行動決策卡；正在重新取得照片…'
+       :'已收到 '+records.length+' 張行動決策卡，照片載入中…';
+    }else blank.textContent='等待學員上傳行動決策卡…';
+  }
   function queueImage(rec){
     if(cardStates.has(rec.id)||queued.has(rec.id)||loading.has(rec.id))return;
+    if(performance.now()<(retryUntil.get(rec.id)||0))return;
     queued.add(rec.id);queue.push(rec);drain();
   }
   function drain(){
-    while(inFlight<4&&queue.length){
+    while(inFlight<3&&queue.length){
       const rec=queue.shift();queued.delete(rec.id);
       if(cardStates.has(rec.id)||loading.has(rec.id)||!records.some(x=>x.id===rec.id))continue;
       loading.add(rec.id);inFlight++;
       server('getCardImage',rec.id).then(src=>{
-        if(!src||!src.startsWith('data:image/'))return;
+        if(!src||!src.startsWith('data:image/'))throw Error('沒有收到可顯示的照片');
         return new Promise((resolve,reject)=>{
           const img=new Image();
-          img.onload=()=>resolve(img);img.onerror=reject;img.src=src;
+          img.onload=()=>resolve(img);
+          img.onerror=()=>reject(Error('瀏覽器無法解碼照片'));
+          img.src=src;
         });
       }).then(img=>{
         if(!img||!records.some(x=>x.id===rec.id))return;
+        failedImages.delete(rec.id);retryUntil.delete(rec.id);
         const now=performance.now(),phase=Math.random()*Math.PI*2;
         cardStates.set(rec.id,{id:rec.id,image:img,phase,
-          pace:.64+Math.random()*.4,
-          tx:W*.5,ty:H*.58,x:W*.5,y:H*.58,
+          pace:.64+Math.random()*.4,tx:W*.5,ty:H*.58,x:W*.5,y:H*.58,
           w:0,h:0,targetW:0,targetH:0,driftX:4,driftY:4,
           entered:now,opacity:0});
-        updateLayout();
-      }).catch(err=>console.warn('無法載入卡片',err)).finally(()=>{
-        loading.delete(rec.id);inFlight--;drain();
-      });
+        updateLayout();updateEmptyState();
+      }).catch(err=>{
+        const attempts=(failedImages.get(rec.id)||0)+1;
+        failedImages.set(rec.id,attempts);
+        retryUntil.set(rec.id,performance.now()+Math.min(18000,2500*attempts));
+        console.warn('行動決策卡照片讀取未完成，稍後自動重試',rec.id,err);
+        updateEmptyState();
+      }).finally(()=>{loading.delete(rec.id);inFlight--;drain()});
     }
   }
   async function poll(){
