@@ -40,6 +40,7 @@ select{width:100%;height:51px;background:#fff;border:1px solid #d8dce4;border-ra
 #actionCardZoom{position:fixed;inset:0;z-index:10000;display:none;align-items:center;justify-content:center;background:rgba(2,12,30,.93);padding:44px 16px}
 #actionCardZoom.active{display:flex}
 #actionCardZoom img{display:block;max-width:min(94vw,1100px);max-height:86vh;object-fit:contain;border-radius:14px;box-shadow:0 20px 68px #0009}
+#actionCardZoom .zoomName{position:absolute;top:20px;left:22px;max-width:calc(100% - 160px);color:#fff;font-size:clamp(14px,1.3vw,19px);font-weight:700;letter-spacing:.08em;text-shadow:0 2px 10px #000a}
 #actionCardZoom button{position:absolute;top:16px;right:20px;padding:11px 18px;border-radius:28px;color:#fff;background:#153963;border:1px solid #f6deac;font-size:15px;font-weight:700;cursor:pointer}
 .stageTools{opacity:1!important}
 </style></head>
@@ -196,23 +197,44 @@ function initDisplay(){
   let records=[], W=0,H=0,dpr=1, lastFrame=performance.now();
   let revision=null,pollBusy=false,backoffUntil=0,failures=0;
   let queue=[],queued=new Set(),loading=new Set(),inFlight=0;
-  let columns=0,rows=0,cellW=0,cellH=0,layoutW=0,layoutH=0;
+  // 照片依原圖比例緊密拼貼；只留極細縫，不讓文字標籤增加卡片外部間距。
   const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 
   function bounds(){
-    // 標題固定在上方，將中段到下方留給決策卡。
-    return {left:Math.max(24,W*.033),right:W-Math.max(24,W*.033),
-      top:Math.max(152,H*.235),bottom:H-Math.max(42,H*.075)};
+    // 保留最上方主標與最下方金句，照片牆充分使用中段畫布。
+    return {left:Math.max(18,W*.025),right:W-Math.max(18,W*.025),
+      top:Math.max(167,H*.245),bottom:H-Math.max(46,H*.067)};
   }
-  function chooseGrid(n){
-    const b=bounds(),areaW=b.right-b.left,areaH=b.bottom-b.top;
-    if(n<=0)return {cols:1,rows:1,cardW:90,cardH:130,areaW,areaH,b};
+  function photoRatio(rec){
+    const c=cardStates.get(rec.id);
+    const w=c?.image?.naturalWidth||c?.image?.width||0;
+    const h=c?.image?.naturalHeight||c?.image?.height||0;
+    return w>0&&h>0?clamp(w/h,.30,2.2):.70;
+  }
+  function chooseGrid(items){
+    const n=items.length,b=bounds(),areaW=b.right-b.left,areaH=b.bottom-b.top;
+    const gap=W<650?3:4;
+    if(n===0)return {b,areaW,areaH,gap,rows:0,height:0,rowData:[]};
     let best=null;
-    for(let rows=1;rows<=Math.min(n,8);rows++){
-      const cols=Math.ceil(n/rows);
-      const w=Math.min(190,areaW/(cols*1.13),Math.max(28,(areaH-rows*24)/rows)*.70);
-      const score=w-Math.abs(cols/rows-3.6)*.65;
-      if(!best||score>best.score)best={cols,rows,cardW:w,cardH:w/.70,areaW,areaH,b,score};
+    // 比較不同排數，以卡片可達到的最大高度選取拼貼方式。
+    // 同一排內依原照寬高比緊貼，不強制等寬而造成原圖旁邊大塊留白。
+    for(let rows=1;rows<=Math.min(n,12);rows++){
+      const rowData=[],base=Math.floor(n/rows),extra=n%rows;
+      let pos=0,maxRatio=0,maxCount=0;
+      for(let i=0;i<rows;i++){
+        const count=base+(i<extra?1:0),subset=items.slice(pos,pos+count);
+        pos+=count;
+        const ratios=subset.map(photoRatio),sum=ratios.reduce((a,b)=>a+b,0);
+        rowData.push({subset,ratios,sum,count});
+        maxRatio=Math.max(maxRatio,sum);
+        maxCount=Math.max(maxCount,count);
+      }
+      const byHeight=(areaH-gap*(rows-1))/rows;
+      const byWidth=(areaW-gap*Math.max(0,maxCount-1))/Math.max(.1,maxRatio);
+      const height=Math.min(byHeight,byWidth,340);
+      if(height<1)continue;
+      const score=height;
+      if(!best||score>best.score)best={b,areaW,areaH,gap,rows,height,rowData,score};
     }
     return best;
   }
@@ -226,22 +248,26 @@ function initDisplay(){
     updateLayout();
   }
   function updateLayout(){
-    const n=Math.min(records.length,MAX_CARDS);if(!n)return;
-    const g=chooseGrid(n),gapX=Math.max(9,g.cardW*.12),gapY=Math.max(18,g.cardH*.13);
-    columns=g.cols;rows=g.rows;cellW=g.cardW+gapX;cellH=g.cardH+gapY;
-    layoutW=g.cardW;layoutH=g.cardH;
-    const totalH=rows*cellH-gapY,startY=g.b.top+(g.areaH-totalH)*.5;
-    records.slice(0,MAX_CARDS).forEach((rec,i)=>{
-      const p=cardStates.get(rec.id);if(!p)return;
-      const row=Math.floor(i/columns),col=i%columns;
-      const count=Math.min(columns,n-row*columns);
-      const rowWidth=count*cellW-gapX;
-      const stagger=row%2?Math.min(g.cardW*.22,(g.areaW-rowWidth)*.25):-Math.min(g.cardW*.06,(g.areaW-rowWidth)*.1);
-      const x0=g.b.left+(g.areaW-rowWidth)*.5+stagger;
-      p.tx=x0+col*cellW+g.cardW*.5;
-      p.ty=startY+row*cellH+g.cardH*.5+Math.sin(col*.89+row*1.2)*Math.min(8,gapY*.36);
-      p.targetW=g.cardW;p.targetH=g.cardH;
-      p.driftX=Math.min(3,gapX*.14);p.driftY=Math.min(3,gapY*.13);
+    const items=records.slice(0,MAX_CARDS);
+    if(!items.length)return;
+    const g=chooseGrid(items);
+    if(!g)return;
+    const totalH=g.rows*g.height+(g.rows-1)*g.gap;
+    const top=g.b.top+(g.areaH-totalH)*.5;
+    g.rowData.forEach((row,ri)=>{
+      const rowWidth=row.sum*g.height+(row.count-1)*g.gap;
+      let x=g.b.left+(g.areaW-rowWidth)*.5;
+      row.subset.forEach((rec,ci)=>{
+        const p=cardStates.get(rec.id),w=row.ratios[ci]*g.height;
+        if(p){
+          p.tx=x+w*.5;
+          p.ty=top+ri*(g.height+g.gap)+g.height*.5;
+          p.targetW=w;p.targetH=g.height;
+          // 保留非常輕微的呼吸感，位移小於卡片之間的縫隙。
+          p.driftX=.35;p.driftY=.35;
+        }
+        x+=w+g.gap;
+      });
     });
   }
   const retryUntil=new Map(),failedImages=new Map();
@@ -346,7 +372,7 @@ function initDisplay(){
   function drawCard(c,now){
     const box=cardRect(c,now);
     if(!box||box.w<1||box.h<1)return;
-    const angle=Math.sin(now*.00031*c.pace+c.phase)*.022 + Math.sin(c.phase*2.7)*.022;
+    const angle=Math.sin(now*.00031*c.pace+c.phase)*.002 + Math.sin(c.phase*2.7)*.003;
     const x=-box.w*.5,y=-box.h*.5;
     const radius=Math.min(12,box.w*.09,box.h*.075);
     ctx.save();ctx.translate(box.x,box.y);ctx.rotate(angle);ctx.globalAlpha=c.opacity;
@@ -357,6 +383,27 @@ function initDisplay(){
     ctx.shadowColor='transparent';ctx.shadowBlur=0;ctx.shadowOffsetY=0;
     ctx.save();roundedCardPath(ctx,x,y,box.w,box.h,radius);ctx.clip();
     ctx.drawImage(c.image,x,y,box.w,box.h);
+    const rec=records.find(r=>r.id===c.id);
+    const office=String(rec?.office||rec?.unit||'').trim();
+    const name=String(rec?.name||'').trim();
+    if(office||name){
+      const label=box.w<96?name||office:[office,name].filter(Boolean).join(' · ');
+      const fontSize=clamp(box.w*.092,10,14);
+      const barH=Math.min(30,Math.max(21,box.h*.14));
+      const gradient=ctx.createLinearGradient(0,y+box.h-barH*1.45,0,y+box.h);
+      gradient.addColorStop(0,'rgba(7,19,39,0)');
+      gradient.addColorStop(.42,'rgba(7,19,39,.76)');
+      gradient.addColorStop(1,'rgba(7,19,39,.94)');
+      ctx.fillStyle=gradient;ctx.fillRect(x,y+box.h-barH*1.45,box.w,barH*1.45);
+      ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.font='600 '+fontSize+'px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+      let shown=label;
+      while(shown.length>1&&ctx.measureText(shown).width>box.w-8){
+        shown=shown.slice(0,-1);
+      }
+      if(shown!==label&&shown.length>1)shown=shown.slice(0,-1)+'…';
+      ctx.fillText(shown,0,y+box.h-barH*.46,box.w-8);
+    }
     ctx.restore();ctx.restore();
     hitZones.push({card:c,x:box.x,y:box.y,w:box.w,h:box.h});
   }
@@ -389,7 +436,8 @@ function initDisplay(){
   enlarged.alt='放大的行動決策卡';
   const close=document.createElement('button');close.type='button';
   close.textContent='✕ 關閉';close.setAttribute('aria-label','關閉放大照片');
-  box.append(enlarged,close);stage.appendChild(box);
+  const zoomLabel=document.createElement('div');zoomLabel.className='zoomName';
+  box.append(enlarged,close,zoomLabel);stage.appendChild(box);
   const hideZoom=()=>{box.classList.remove('active');enlarged.removeAttribute('src')};
   close.onclick=hideZoom;
   box.onclick=e=>{if(e.target===box)hideZoom()};
@@ -401,7 +449,10 @@ function initDisplay(){
   canvas.addEventListener('pointermove',e=>{canvas.style.cursor=hitEvent(e)?'pointer':'default'});
   canvas.addEventListener('click',e=>{
     const chosen=hitEvent(e);if(!chosen)return;
-    enlarged.src=chosen.image.src;box.classList.add('active');
+    enlarged.src=chosen.image.src;
+    const info=records.find(r=>r.id===chosen.id);
+    zoomLabel.textContent=[info?.region,info?.office,info?.name].filter(Boolean).join('　');
+    box.classList.add('active');
   });
   const fs=el('fullScreenBtn');
   if(fs)fs.onclick=()=>document.fullscreenElement?document.exitFullscreen():stage.requestFullscreen();
