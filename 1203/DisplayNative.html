@@ -213,7 +213,7 @@ function initDisplay(){
   }
   function chooseGrid(items){
     const n=items.length,b=bounds(),areaW=b.right-b.left,areaH=b.bottom-b.top;
-    const gap=W<650?3:4;
+    const gap=W<650?2.2:3;
     if(n===0)return {b,areaW,areaH,gap,rows:0,height:0,rowData:[]};
     let best=null;
     // 比較不同排數，以卡片可達到的最大高度選取拼貼方式。
@@ -247,6 +247,12 @@ function initDisplay(){
     ctx.setTransform(dpr,0,0,dpr,0,0);
     updateLayout();
   }
+  // 使用卡片 ID 產生固定的細微錯落；重新整理也不會每張卡亂跳位置。
+  function cardVariation(id,salt=0){
+    let h=(2166136261+salt)>>>0;
+    for(let i=0;i<id.length;i++){h=Math.imul(h^id.charCodeAt(i),16777619)>>>0;}
+    return (h%10000)/10000;
+  }
   function updateLayout(){
     const items=records.slice(0,MAX_CARDS);
     if(!items.length)return;
@@ -254,17 +260,24 @@ function initDisplay(){
     if(!g)return;
     const totalH=g.rows*g.height+(g.rows-1)*g.gap;
     const top=g.b.top+(g.areaH-totalH)*.5;
+    // 34張時縮小錯位幅度以容納所有照片；少量卡片時較有便利貼隨手貼的感覺。
+    const looseness=items.length>24?.57:items.length>15?.75:1;
     g.rowData.forEach((row,ri)=>{
       const rowWidth=row.sum*g.height+(row.count-1)*g.gap;
       let x=g.b.left+(g.areaW-rowWidth)*.5;
       row.subset.forEach((rec,ci)=>{
         const p=cardStates.get(rec.id),w=row.ratios[ci]*g.height;
         if(p){
-          p.tx=x+w*.5;
-          p.ty=top+ri*(g.height+g.gap)+g.height*.5;
+          const dx=(cardVariation(rec.id,17)-.5)*16*looseness;
+          const dy=(cardVariation(rec.id,71)-.5)*15*looseness;
+          const rowNudge=(ri%2?.5:-.5)*7*looseness;
+          // 緊貼但不完全對齊：每張的位置、傾角與浮動節奏都獨立。
+          p.tx=x+w*.5+dx+rowNudge;
+          p.ty=top+ri*(g.height+g.gap)+g.height*.5+dy;
           p.targetW=w;p.targetH=g.height;
-          // 保留非常輕微的呼吸感，位移小於卡片之間的縫隙。
-          p.driftX=.35;p.driftY=.35;
+          p.baseTilt=(cardVariation(rec.id,133)*2-1)*(items.length>24?2.3:3.2)*Math.PI/180;
+          p.driftX=(1.35+cardVariation(rec.id,227)*1.2)*looseness;
+          p.driftY=(1.5+cardVariation(rec.id,311)*1.4)*looseness;
         }
         x+=w+g.gap;
       });
@@ -353,8 +366,10 @@ function initDisplay(){
     const iw=c.image.naturalWidth||c.image.width,ih=c.image.naturalHeight||c.image.height;
     if(!iw||!ih)return null;
     const t=now*.001;
-    const dx=Math.sin(t*.58*c.pace+c.phase)*c.driftX;
-    const dy=Math.cos(t*.44*c.pace+c.phase*1.7)*c.driftY;
+    const dx=Math.sin(t*.58*c.pace+c.phase)*c.driftX
+      +Math.cos(t*.27*c.pace+c.phase*1.31)*c.driftX*.24;
+    const dy=Math.cos(t*.44*c.pace+c.phase*1.7)*c.driftY
+      +Math.sin(t*.23*c.pace+c.phase*.83)*c.driftY*.28;
     const scale=Math.min(c.w/iw,c.h/ih);
     return {x:c.x+dx,y:c.y+dy,w:iw*scale,h:ih*scale};
   }
@@ -372,7 +387,8 @@ function initDisplay(){
   function drawCard(c,now){
     const box=cardRect(c,now);
     if(!box||box.w<1||box.h<1)return;
-    const angle=Math.sin(now*.00031*c.pace+c.phase)*.002 + Math.sin(c.phase*2.7)*.003;
+    const angle=(c.baseTilt||0)+Math.sin(now*.00046*c.pace+c.phase)*.008
+      +Math.cos(now*.00029*c.pace+c.phase*1.7)*.0045;
     const x=-box.w*.5,y=-box.h*.5;
     const radius=Math.min(12,box.w*.09,box.h*.075);
     ctx.save();ctx.translate(box.x,box.y);ctx.rotate(angle);ctx.globalAlpha=c.opacity;
@@ -387,22 +403,26 @@ function initDisplay(){
     const office=String(rec?.office||rec?.unit||'').trim();
     const name=String(rec?.name||'').trim();
     if(office||name){
-      const label=box.w<96?name||office:[office,name].filter(Boolean).join(' · ');
-      const fontSize=clamp(box.w*.092,10,14);
-      const barH=Math.min(30,Math.max(21,box.h*.14));
-      const gradient=ctx.createLinearGradient(0,y+box.h-barH*1.45,0,y+box.h);
+      // 不論卡片多窄，都要同時顯示通訊處與姓名，不再省略通訊處。
+      const twoLines=Boolean(office&&name);
+      const barH=Math.min(45,Math.max(twoLines?32:24,box.h*(twoLines?.22:.15)));
+      const gradient=ctx.createLinearGradient(0,y+box.h-barH*1.48,0,y+box.h);
       gradient.addColorStop(0,'rgba(7,19,39,0)');
-      gradient.addColorStop(.42,'rgba(7,19,39,.76)');
-      gradient.addColorStop(1,'rgba(7,19,39,.94)');
-      ctx.fillStyle=gradient;ctx.fillRect(x,y+box.h-barH*1.45,box.w,barH*1.45);
+      gradient.addColorStop(.39,'rgba(7,19,39,.73)');
+      gradient.addColorStop(1,'rgba(7,19,39,.95)');
+      ctx.fillStyle=gradient;ctx.fillRect(x,y+box.h-barH*1.48,box.w,barH*1.48);
       ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
-      ctx.font='600 '+fontSize+'px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-      let shown=label;
-      while(shown.length>1&&ctx.measureText(shown).width>box.w-8){
-        shown=shown.slice(0,-1);
+      const officeSize=clamp(box.w*.092,9.5,13);
+      const nameSize=clamp(box.w*.104,10,15);
+      if(twoLines){
+        ctx.font='700 '+officeSize+'px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+        ctx.fillText(office,0,y+box.h-barH*.74,Math.max(12,box.w-8));
+        ctx.font='700 '+nameSize+'px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+        ctx.fillText(name,0,y+box.h-barH*.28,Math.max(12,box.w-8));
+      }else{
+        ctx.font='700 '+nameSize+'px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+        ctx.fillText(office||name,0,y+box.h-barH*.45,Math.max(12,box.w-8));
       }
-      if(shown!==label&&shown.length>1)shown=shown.slice(0,-1)+'…';
-      ctx.fillText(shown,0,y+box.h-barH*.46,box.w-8);
     }
     ctx.restore();ctx.restore();
     hitZones.push({card:c,x:box.x,y:box.y,w:box.w,h:box.h});
