@@ -488,7 +488,7 @@ function initUpload(){
        if(!p.photo)await prepareOne(p);
        // 原始照片直接讀取使用者選擇的 File；裁切照僅提供照片牆使用。
        const original=await originalFileFields(p.file);
-       status.textContent=`第 ${count}／${todo.length} 張：原始照片上傳中（原圖留存），正在確認雲端保存…`;
+       status.textContent=`第 ${count}／${todo.length} 張：原始照片 ${((p.file?.size||0)/1048576).toFixed(1)} MB 上傳中，正在確認雲端保存…`;
        await server('uploadCard',{region:selected.region,office:selected.office,name:selected.name,
          image:p.photo,storageVersion:'original-v2',...original});
        uploadedCount++;
