@@ -303,9 +303,9 @@ function checkFastBackend(){
       return reject(Error('上傳服務尚未設定'));
    const cb='kgiReceipt_'+uniqueReceipt(),tag=document.createElement('script');let done=false;
    const finish=(fn,value)=>{if(done)return;done=true;clearTimeout(timer);tag.remove();delete window[cb];fn(value)};
-   const timer=setTimeout(()=>finish(reject,Error('快速上傳服務尚未啟用，請通知主辦單位')),9000);
+   const timer=setTimeout(()=>finish(reject,Error('目前 Apps Script 未回應快速上傳功能。請主辦單位確認最新部署網址及 Code.gs、Bridge.gs。')),9000);
    window[cb]=response=>response?.ok===true&&response?.fastUpload===true?finish(resolve,true):finish(reject,Error('後端尚未更新快速上傳模式，照片尚未送出'));
-   tag.onerror=()=>finish(reject,Error('快速上傳服務目前無法連線'));
+   tag.onerror=()=>finish(reject,Error('快速上傳尚未啟用：目前的 Apps Script 網址沒有回應快速上傳功能。請主辦單位更新 Code.gs 與 Bridge.gs，並部署新版本。'))
    tag.src=API_URL+'?api=fastSupport&callback='+cb+'&t='+Date.now();
    document.head.appendChild(tag);
  });
