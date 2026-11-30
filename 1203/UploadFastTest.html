@@ -164,30 +164,56 @@ function submitHiddenForm(fields){
  // 表單與目標框架至少保留至瀏覽器提交請求；不讀取跨網域的 iframe。
  setTimeout(()=>{form.remove();frame.remove()},65000);
 }
+function adminCardsQuery(){
+ return new Promise((resolve,reject)=>{
+   const cb='kgiAdmin_'+uniqueReceipt(),tag=document.createElement('script');let done=false;
+   const finish=(fn,val)=>{if(done)return;done=true;clearTimeout(timer);tag.remove();delete window[cb];fn(val)};
+   const timer=setTimeout(()=>finish(reject,Error('照片名單查詢逾時')),6500);
+   window[cb]=v=>finish(resolve,v);
+   tag.onerror=()=>finish(reject,Error('照片名單暫時無法確認'));
+   tag.src=API_URL+'?api=adminList&callback='+cb+'&t='+Date.now();
+   document.head.appendChild(tag);
+ });
+}
+async function newlySavedCard(payload,sentAt){
+ try{
+   const response=await adminCardsQuery();
+   if(!response?.ok||!Array.isArray(response.cards))return false;
+   return response.cards.some(c=>
+     c.region===payload.region&&c.office===payload.office&&c.name===payload.name
+     &&Number.isFinite(Date.parse(c.at))&&Date.parse(c.at)>=sentAt-1000
+     &&Date.parse(c.at)<=Date.now()+10000
+   );
+ }catch(_){return false}
+}
 async function server(name,...args){
  if(name!=='uploadCard')throw Error('此頁僅提供照片上傳');
  if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(API_URL))
-    throw Error('雲端上傳服務尚未設定，請通知主辦單位');
- const payload=args[0],receipt=uniqueReceipt();
+   throw Error('雲端上傳服務尚未設定，請通知主辦單位');
+ const payload=args[0],receipt=uniqueReceipt(),started=Date.now();
  submitHiddenForm({api:'upload',receipt,payload:JSON.stringify(payload)});
- const started=Date.now();
- let failures=0,lastError='';
- // 設定明確等待上限，不會讓學員無止境看到「正在傳送」。
- // 未取得 ok 收據時，不會直接判定失敗，避免因重試造成照片重複。
- while(Date.now()-started<30000){
-   await delay(1500);
+ const label=document.getElementById('uploadStatus');
+ let attempts=0,latestError='';
+ // 先取得正式收據；若 Google 已寫入試算表但收據回覆較慢，交叉核對新卡片。
+ while(Date.now()-started<55000){
+   await delay(1250);
+   attempts++;
    let result;
-   try{result=await receiptQuery(receipt);failures=0}
-   catch(err){
-     failures++;
-     lastError=String(err?.message||err);
-     if(failures>=2)break;
-     continue;
+   try{result=await receiptQuery(receipt)}catch(e){latestError=String(e?.message||e)}
+   if(result?.status==='ok')return {ok:true,id:result.id};
+   if(result?.status==='error')throw Error(result.message||'雲端未完成儲存');
+   const elapsed=Date.now()-started;
+   if(elapsed>10500&&attempts%3===0){
+     if(await newlySavedCard(payload,started))return {ok:true,verifiedBy:'sheet'};
    }
-   if(result&&result.status==='ok')return {ok:true,id:result.id};
-   if(result&&result.status==='error')throw Error(result.message||'Google Drive 未完成儲存');
+   if(elapsed>13500&&label){
+     label.textContent='照片已送出，正在確認保存結果。請勿關閉或重複上傳。';
+   }
  }
- throw Error('尚未收到雲端完成確認'+(lastError?'（'+lastError+'）':'')+'。請通知班主任確認照片是否收到，避免重複上傳。');
+ if(await newlySavedCard(payload,started))return {ok:true,verifiedBy:'sheet'};
+ const err=new Error('雲端尚未確認這張照片是否已儲存。請先請班主任到管理後台查詢，避免重複上傳。');
+ err.code='UNCONFIRMED';
+ throw err;
 }
 function errText(e){return String(e && e.message || e || '發生錯誤')}
 
@@ -281,20 +307,24 @@ function exportCard(source,rect){
  const sw=Math.min(source.width-sx,Math.max(1,Math.round(rect.w*source.width)));
  const sh=Math.min(source.height-sy,Math.max(1,Math.round(rect.h*source.height)));
  if(sw<120||sh<120)throw Error('裁切範圍太小，請重新調整');
- // 快速上傳：畫面最長邊1500px，保留書寫辨識度，縮小網路傳輸負擔。
- const scale=Math.min(1,1500/Math.max(sw,sh));
- const w=Math.max(1,Math.round(sw*scale)),h=Math.max(1,Math.round(sh*scale));
- const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
- const ctx=canvas.getContext('2d');
- ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);
- ctx.filter='brightness(1.07) contrast(1.06) saturate(1.01)';
- ctx.drawImage(source,sx,sy,sw,sh,0,0,w,h);ctx.filter='none';
- let result=canvas.toDataURL('image/jpeg',.82);
- for(const q of [.74,.67,.59,.52]){
-   if(result.length<630000)break;
-   result=canvas.toDataURL('image/jpeg',q);
+ // 手寫卡展示版：保留足夠放大閱讀的解析度，同時大幅縮小跨網域上傳資料。
+ function encode(maxEdge,quality){
+   const scale=Math.min(1,maxEdge/Math.max(sw,sh));
+   const w=Math.max(1,Math.round(sw*scale)),h=Math.max(1,Math.round(sh*scale));
+   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+   const ctx=canvas.getContext('2d');
+   ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);
+   ctx.filter='brightness(1.07) contrast(1.06) saturate(1.01)';
+   ctx.drawImage(source,sx,sy,sw,sh,0,0,w,h);ctx.filter='none';
+   return canvas.toDataURL('image/jpeg',quality);
  }
- if(result.length>1100000)throw Error('這張照片資料較大，請重新拍攝後再試');
+ let result=encode(1080,.70);
+ if(result.length>340000)result=encode(1080,.61);
+ if(result.length>340000)result=encode(1080,.53);
+ if(result.length>340000)result=encode(900,.59);
+ if(result.length>370000)result=encode(900,.50);
+ // 遠低於後端 JPEG 650KB/網址文字 880KB 的限制，避免傳送許久才被拒收。
+ if(result.length>460000)throw Error('這張照片內容較複雜，請重新拍攝並縮小背景範圍');
  return result;
 }
 function checkFastBackend(){
@@ -316,7 +346,7 @@ function initUpload(){
  const editor=el('cropEditor'),cropCanvas=el('cropCanvas');
  const picker=el('photoPicker'),batchInfo=el('photoBatchInfo');
  const MAX_BATCH=1;
- let photos=[],activeIndex=0,busy=false,processing=false;
+ let photos=[],activeIndex=0,busy=false,processing=false,unconfirmed=false;
  const regions=[...new Set(EMBEDDED_ROSTER.map(r=>r.region))];
  regions.forEach(r=>region.add(new Option(r,r)));
  region.onchange=()=>{
@@ -329,7 +359,7 @@ function initUpload(){
  function remaining(){return photos.filter(p=>!p.uploaded)}
  function validate(){
    // 必須選好學員及至少一張照片；「調整照片」絕非強制步驟。
-   submit.disabled=busy||processing||!person.value||!region.value||remaining().length===0;
+   submit.disabled=busy||processing||unconfirmed||!person.value||!region.value||remaining().length===0;
  }
  function updateBatch(){
    if(!photos.length){picker.classList.add('hidden');batchInfo.classList.add('hidden');return;}
@@ -455,7 +485,6 @@ function initUpload(){
    submit.textContent='正在上傳…';
    try{
      status.textContent='正在上傳…';
-     await checkFastBackend();
      if(!p.photo)await prepareOne(p);
      await server('uploadCard',{
        region:selected.region,office:selected.office,name:selected.name,
@@ -466,7 +495,12 @@ function initUpload(){
      el('uploadDone').classList.remove('hidden');
      el('uploadDone').scrollIntoView({behavior:'smooth',block:'center'});
    }catch(e){
-     status.textContent='尚未完成上傳。'+errText(e)+' 若長時間沒有回應，請先請班主任確認照片是否已收到，避免重複上傳。';
+     if(e?.code==='UNCONFIRMED'){
+       unconfirmed=true;
+       status.textContent=errText(e);
+     }else{
+       status.textContent='上傳未完成：'+errText(e);
+     }
    }finally{
      busy=false;submit.textContent='確認上傳';validate();
    }
