@@ -57,7 +57,7 @@ select{width:100%;height:51px;background:#fff;border:1px solid #d8dce4;border-ra
     <div class="stageTools"><button type="button" id="fullScreenBtn">全螢幕</button></div>
   </div>
 </div>
-<script src="./config.js?v=20261130-2"></script>
+<script src="./config.js?v=20261130-displayfix3"></script>
 <script>
 (()=>{
 'use strict';
@@ -302,20 +302,27 @@ function initDisplay(){
       const state=await server('getDisplayDelta',revision);
       if(!state||typeof state!=='object')return;
       failures=0;backoffUntil=0;
-      if(state.unchanged)return;
-      if(!Array.isArray(state.cards))return;
-      revision=String(state.revision||'');
-      records=state.cards.slice(0,MAX_CARDS);
-      const ids=new Set(records.map(x=>x.id));
-      for(const id of cardStates.keys())if(!ids.has(id))cardStates.delete(id);
-      queue=queue.filter(x=>ids.has(x.id));queued=new Set(queue.map(x=>x.id));
-      el('stageBlank').style.opacity=records.length?'0':'1';
-      updateLayout();
+      if(!state.unchanged){
+        if(!Array.isArray(state.cards))throw Error('有效卡片清單格式錯誤');
+        revision=String(state.revision||'');
+        records=state.cards.filter(x=>x&&typeof x.id==='string'&&x.id).slice(0,MAX_CARDS);
+        const ids=new Set(records.map(x=>x.id));
+        for(const id of cardStates.keys())if(!ids.has(id))cardStates.delete(id);
+        for(const id of failedImages.keys())if(!ids.has(id)){failedImages.delete(id);retryUntil.delete(id)}
+        queue=queue.filter(x=>ids.has(x.id));queued=new Set(queue.map(x=>x.id));
+        updateLayout();
+      }
+      // 即使卡片名單未變動，也要重試曾經網路失敗的照片。
       records.forEach(queueImage);
+      updateEmptyState();
     }catch(err){
       failures++;
       backoffUntil=performance.now()+Math.min(12000,1000*2**Math.min(failures-1,4));
-      console.warn('投影頁更新暫時失敗',err);const b=el('stageBlank');if(b&&!order.length){b.textContent='展示資料連線中，請確認 Apps Script 已部署最新版 Code.gs 與 Bridge.gs';b.style.opacity=1;}
+      console.warn('照片牆暫時無法取得資料，稍後自動重試',err);
+      const b=el('stageBlank');if(b&&!cardStates.size){
+        b.textContent='行動決策卡載入中；正在重新連接 Google Drive…';
+        b.style.opacity='1';
+      }
     }finally{pollBusy=false;}
   }
   let hitZones=[];
