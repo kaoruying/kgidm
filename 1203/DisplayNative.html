@@ -73,27 +73,64 @@ function demoWrite(arr){demoMemory=arr;try{localStorage.setItem(demoKey,JSON.str
 // GitHub 原生展示：跨網域 JSONP 唯讀資料來源
 const API_URL=String(window.KGI_GAS_URL||'').trim();
 let callbackSeq=0;
-function remoteRead(api,params={}){
+// GitHub 原生展示：照片牆主要使用 displayDelta，失敗時由有效管理清單備援。
+const API_URL=String(window.KGI_GAS_URL||'').trim();
+let callbackSeq=0,backupLastAt=0,backupCache=null;
+function remoteRead(api,params={},prefix='kgiDisplay_'){
  return new Promise((resolve,reject)=>{
-   if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(API_URL)){
-     reject(Error('尚未設定照片資料來源'));return;
-   }
-   const callback='kgiDisplay_'+Date.now()+'_'+(++callbackSeq);
-   const script=document.createElement('script');
-   let finished=false;
-   const timeout=setTimeout(()=>done(reject,Error('照片讀取逾時')),20000);
-   function done(fn,value){if(finished)return;finished=true;clearTimeout(timeout);script.remove();delete window[callback];fn(value)}
-   window[callback]=data=>done(resolve,data);
-   script.onerror=()=>done(reject,Error('無法連接 Google Drive 展示資料'));
-   const qs=new URLSearchParams({api,callback,...params,t:String(Date.now())});
-   script.src=API_URL+'?'+qs.toString();
-   document.head.appendChild(script);
+  if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(API_URL)){
+    reject(Error('雲端照片服務尚未設定'));return;
+  }
+  const callback=prefix+Date.now()+'_'+(++callbackSeq);
+  const script=document.createElement('script');
+  let finished=false;
+  const timer=setTimeout(()=>done(reject,Error(api+' 讀取逾時')),14000);
+  function done(fn,value){
+    if(finished)return;
+    finished=true;clearTimeout(timer);script.remove();delete window[callback];fn(value);
+  }
+  window[callback]=data=>done(resolve,data);
+  script.onerror=()=>done(reject,Error(api+' 網路讀取失敗'));
+  script.src=API_URL+'?'+new URLSearchParams({api,callback,...params,t:String(Date.now())});
+  document.head.appendChild(script);
  });
 }
-function server(name,...args){
- if(name==='getDisplayDelta')return remoteRead('displayDelta',{revision:String(args[0]||'')}).then(x=>{if(x&&x.error)throw Error(x.error);return x});
- if(name==='getCardImage')return remoteRead('cardImage',{id:String(args[0]||'')}).then(x=>{if(x&&x.error)throw Error(x.error);return x&&x.image||null});
- return Promise.reject(Error('展示頁不支援此操作'));
+async function backupActiveCards(){
+ const now=Date.now();
+ if(backupCache&&now-backupLastAt<3500)return backupCache;
+ const result=await remoteRead('adminList',{},'kgiAdmin_');
+ if(!result||!result.ok||!Array.isArray(result.cards)){
+   throw Error(result?.error||'管理清單尚未正常回應');
+ }
+ backupLastAt=now;backupCache=result.cards;
+ return backupCache;
+}
+async function server(name,...args){
+ if(name==='getDisplayDelta'){
+  try{
+   const rev=String(args[0]||'');
+   const res=await remoteRead('displayDelta',{revision:rev});
+   if(res?.error)throw Error(res.error);
+   if(!res||(!res.unchanged&&!Array.isArray(res.cards)))throw Error('展示清單格式錯誤');
+   if(!res.unchanged&&res.cards.length===0){
+     try{
+       const a=await backupActiveCards();
+       if(a.length)return {revision:'backup-'+Date.now(),cards:a};
+     }catch(e){console.warn('管理清單交叉檢查未完成',e)}
+   }
+   return res;
+  }catch(primaryError){
+    const a=await backupActiveCards();
+    return {revision:'backup-'+(backupLastAt||Date.now()),cards:a};
+  }
+ }
+ if(name==='getCardImage'){
+  const res=await remoteRead('cardImage',{id:String(args[0]||'')});
+  if(res?.error)throw Error(res.error);
+  if(!res||typeof res.image!=='string')throw Error('照片回傳格式錯誤');
+  return res.image;
+ }
+ throw Error('此頁僅提供有效卡片讀取');
 }
 function errText(e){return String(e && e.message || e || '發生錯誤')}
 
