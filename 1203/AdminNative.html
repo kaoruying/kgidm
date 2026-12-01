@@ -39,16 +39,9 @@ function renderProgress(cards){
  if(!missing.length){target.textContent='全體學員皆已上傳';return;}
  const table=document.createElement('table');table.className='missingTable';
  const head=table.createTHead().insertRow();
- for(const label of ['區域中心','通訊處','姓名','上傳狀態']){const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th);}
- for(const region of [...new Set(roster.map(r=>r.region))]){
- const people=missing.filter(r=>r.region===region);if(!people.length)continue;
+ for(const label of ['通訊處','姓名']){const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th);}
  const body=table.createTBody();
- people.forEach((p,i)=>{const row=body.insertRow();
- if(i===0){const cell=document.createElement('th');cell.scope='rowgroup';cell.rowSpan=people.length;cell.className='regionCell';cell.textContent=region+'（'+people.length+'人）';row.append(cell);}
- row.insertCell().textContent=p.office;row.insertCell().textContent=p.name;
- const status=row.insertCell();status.className='pending';status.textContent='未上傳';
- });
- }
+ for(const p of missing){const row=body.insertRow();row.insertCell().textContent=p.office;row.insertCell().textContent=p.name;}
  target.append(table);
 }
 async function load(){
