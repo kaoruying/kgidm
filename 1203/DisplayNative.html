@@ -259,7 +259,7 @@ function initDisplay(){
     const g=chooseGrid(items);
     if(!g)return;
     const totalH=g.rows*g.height+(g.rows-1)*g.gap;
-    const top=g.b.top+(g.areaH-totalH)*.5;
+    const top=g.b.top+(g.areaH-totalH)*.5-Math.min(24,H*.035);
     // 34張時縮小錯位幅度以容納所有照片；少量卡片時較有便利貼隨手貼的感覺。
     const looseness=items.length>24?.57:items.length>15?.75:1;
     g.rowData.forEach((row,ri)=>{
